@@ -40,7 +40,7 @@ def update(old: dict | None, data: dict, when: datetime) -> dict:
     oldest = int((when - timedelta(days=KEEP_DAYS)).strftime("%Y%m%d"))
     promos = promo_prices(data, when.strftime("%Y-%m-%dT%H:%M"))
     items = {code: [list(row) for row in rows] for code, rows in (old or {}).get("items", {}).items()}
-    for code, (_, price, weighted) in data["items"].items():
+    for code, (_, price, weighted, *_size) in data["items"].items():
         if weighted:
             continue
         rows = items.setdefault(code, [])

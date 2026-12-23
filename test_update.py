@@ -138,10 +138,21 @@ class Refresh(unittest.TestCase):
         self.assertEqual(self.run_with(files())[0], "updated")
 
 
+class Size(unittest.TestCase):
+    def test_sizes_as_the_chains_write_them(self):
+        for quantity, measure, want in (
+            ("350.00", "100 גרם", [350, "g"]), ("1.75", 'ק"ג', [1750, "g"]), ("1.00", "1קילוגרם", [1000, "g"]),
+            ("750.00", '100 מ"ל', [750, "m"]), ("1.50", "1ליטר", [1500, "m"]), ("290.00", "100 מיליליטר", [290, "m"]),
+            ("12.00", "יחידה", [12, "u"]), ("1.00", "יחידות", []), ("30.00", "מטרים", [30, "t"]),
+            ("1.00", "100 גרם", []), ("0.00", "ליטר", []), ("", "100 גרם", []), ("N/A", "100 גרם", []), ("NaN", "100 גרם", []), ("5.00", "לא ידוע", []),
+        ):
+            self.assertEqual(fp.package_size(quantity, measure), want, (quantity, measure))
+
+
 class History(unittest.TestCase):
     def data(self, price=500, p=800, items=("1000",), **over):
         promo = {"d": "", "s": "2026-12-01T00:00", "e": "2027-01-02T23:59", "q": 2, "p": p, "items": list(items), **over}
-        return {"items": {"1000": ["a", price, 0], "2000": ["b", 900, 0], "3000": ["w", 100, 1]}, "promos": [promo]}
+        return {"items": {"1000": ["a", price, 0], "2000": ["b", 900, 0], "3000": ["w", 100, 1, 500, "g"]}, "promos": [promo]}
 
     def day(self, text):
         return datetime.strptime(text, "%Y-%m-%d %H:%M")

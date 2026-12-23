@@ -57,6 +57,38 @@ def normalize_code(code: str) -> str:
     return code.strip().lstrip("0")
 
 
+def package_size(quantity: str, measure: str) -> list:
+    """[amount, kind] of one package, or []. Kinds: g grams, m millilitres, t metres, u units. The price for 100 grams in
+    the files is not used, because one chain has it wrong for liquids."""
+    try:
+        amount = Decimal(quantity)
+    except ArithmeticError:
+        return []
+    if not amount.is_finite():
+        return []
+    text = measure.replace("''", '"')
+    if "קילו" in text or 'ק"ג' in text:
+        kind, amount = "g", amount * 1000
+    elif "גרם" in text:
+        kind = "g"
+    elif "מיליליטר" in text or 'מ"ל' in text:
+        kind = "m"
+    elif "ליטר" in text:
+        kind, amount = "m", amount * 1000
+    elif "מטר" in text:
+        kind = "t"
+    elif "יחיד" in text:
+        kind = "u"
+    else:
+        return []
+    # Outside these limits the row holds a default value and not the real size.
+    low, high = {"g": (5, 30000), "m": (5, 30000), "t": (1, 1000), "u": (2, 1000)}[kind]
+    if not low <= amount <= high:
+        return []
+    amount = round(float(amount), 1)
+    return [int(amount) if amount == int(amount) else amount, kind]
+
+
 def check_bad(kind: str, bad: int, total: int) -> None:
     if bad:
         print(f"  broken {kind}, skipped: {bad} of {total}")
@@ -88,8 +120,8 @@ def parse_items(xml_bytes: bytes) -> dict[str, list]:
         if agorot <= 0:
             continue
         weighted = 1 if fields.get("bisweighted") == "1" else 0
-        entry = [name, agorot, weighted]
-        if code in items and items[code] != entry:
+        entry = [name, agorot, weighted, *package_size(fields.get("quantity", ""), fields.get("unitofmeasure", ""))]
+        if code in items and items[code][:3] != entry[:3]:
             clashes.append(code)
         items[code] = entry
     check_bad("products", bad, total)
