@@ -171,9 +171,11 @@ class History(unittest.TestCase):
         got = history.update(h, self.data(), self.day("2026-12-23 09:00"))
         self.assertEqual(got["items"]["1000"], [[20250201, 200, 0], [20261001, 500, 400]])
 
-    def test_a_product_that_left_the_shop_keeps_its_history(self):
+    def test_a_product_that_left_the_list_is_marked_and_later_removed(self):
         h = history.update({"since": 1, "items": {"9": [[20261001, 1, 0]]}}, self.data(), self.day("2026-12-23 09:00"))
-        self.assertEqual(h["items"]["9"], [[20261001, 1, 0]])
+        self.assertEqual(h["items"]["9"], [[20261001, 1, 0], [20261223, 0, 0]])
+        self.assertEqual(history.update(h, self.data(), self.day("2026-12-24 09:00"))["items"]["9"], h["items"]["9"])
+        self.assertNotIn("9", history.update(h, self.data(), self.day("2028-03-01 09:00"))["items"])
 
     def test_a_failed_or_damaged_run_never_loses_the_history(self):
         with tempfile.TemporaryDirectory() as tmp:

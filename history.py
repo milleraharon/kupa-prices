@@ -2,6 +2,7 @@
 
 One file per branch: {"since": yyyymmdd, "items": {code: [[yyyymmdd, price, promo], ...]}}. Money is in agorot.
 promo is the price per unit in the best simple promotion of that day, or 0. A row is added only when something changed.
+A price of 0 means that the product left the list on that day.
 """
 from __future__ import annotations
 
@@ -51,4 +52,12 @@ def update(old: dict | None, data: dict, when: datetime) -> dict:
         # Rows from before the limit go, except the last of them: it was still the price when the limit passed.
         while len(rows) > 1 and rows[1][0] <= oldest:
             rows.pop(0)
+    for code in list(items.keys() - data["items"].keys()):
+        rows = items[code]
+        if rows[-1][1]:
+            if rows[-1][0] == today:
+                rows.pop()
+            rows.append([today, 0, 0])
+        elif rows[-1][0] <= oldest:
+            del items[code]
     return {"since": (old or {}).get("since", today), "items": items}
