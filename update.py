@@ -2,7 +2,7 @@
 
   python update.py --previous <folder of the last data> --out <folder for the new data> [--accept <branch id>]
 
---accept skips the two "changed too much" checks for one branch, after a person looked at it.
+--accept skips the comparison with the previous list for one branch, after a person looked at it.
 The script always ends normally. What happened to each branch is written in status.json.
 """
 from __future__ import annotations
@@ -10,9 +10,10 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import fetch_prices as fp
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parent
 MAX_SHRINK = 0.30  # A list that lost more than this share of its products is refused.
 MAX_CHANGED = 0.30  # So is a list where more than this share of the prices changed at once.
 RETRY_SECONDS = 20
+DOWNLOAD_SECONDS = 150  # For all the files of one branch, so a slow site cannot hold back the others.
 
 
 class Refused(Exception):
@@ -29,10 +31,14 @@ class Refused(Exception):
 
 def compare(new: dict, old: dict | None, accept: bool = False) -> bool:
     """True when the new list should replace the old one, False when there is nothing newer. Raises Refused."""
+    keys = ("sourceFile", "promosFile")
+    tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y%m%d%H%M%S")
+    if any(fp.file_stamp(new[key]) > tomorrow for key in keys):
+        raise Refused("the file has a future date")
     if old is None:
         return True
-    ages = [(fp.file_stamp(new[key]), fp.file_stamp(old[key])) for key in ("sourceFile", "promosFile")]
-    if any(n < o for n, o in ages):
+    ages = [(fp.file_stamp(new[key]), fp.file_stamp(old[key])) for key in keys]
+    if not accept and any(n < o for n, o in ages):
         raise Refused("the file is older than the current list")
     if all(n == o for n, o in ages) and new == old:
         return False
@@ -54,6 +60,26 @@ def read_json(path: Path) -> dict | None:
         return None
 
 
+def within(seconds: float, download, branch: dict):
+    """Run the download, but give up after this many seconds in all. A socket timeout only limits each wait."""
+    box = {}
+
+    def work() -> None:
+        try:
+            box["files"] = download(branch)
+        except Exception as err:
+            box["error"] = err
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if thread.is_alive():
+        raise TimeoutError(f"the download took more than {seconds} seconds")
+    if "error" in box:
+        raise box["error"]
+    return box["files"]
+
+
 def refresh(branch: dict, previous: Path, out: Path, accept: bool, download=fp.download) -> dict:
     """Write out/<id>.json, new or previous, and return the status of the branch."""
     name = f"{branch['id']}.json"
@@ -61,7 +87,7 @@ def refresh(branch: dict, previous: Path, out: Path, accept: bool, download=fp.d
     result, message = "failed", ""
     for attempt in range(2):
         try:
-            new = fp.build(branch, download(branch))
+            new = fp.build(branch, within(DOWNLOAD_SECONDS, download, branch))
             replace = compare(new, old, accept)
             result = "updated" if replace else "unchanged"
             message = ""

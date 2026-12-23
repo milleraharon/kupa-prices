@@ -28,7 +28,16 @@ jobs:
       - name: Get the current data
         run: |
           mkdir -p previous
-          if git fetch --depth 1 origin data; then git archive FETCH_HEAD | tar -x -C previous; fi
+          # Exit code 2: the branch does not exist yet. Any other failure stops here, and the published data stays.
+          code=0
+          git ls-remote --exit-code origin refs/heads/data || code=$?
+          if [ "$code" = 0 ]; then
+            git fetch --depth 1 origin data
+            git archive -o previous.tar FETCH_HEAD
+            tar -xf previous.tar -C previous
+          elif [ "$code" != 2 ]; then
+            exit 1
+          fi
       - name: Refresh
         env:
           ACCEPT: ${{ inputs.accept }}
@@ -44,6 +53,7 @@ jobs:
           git commit -q -m "Prices $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
       - name: Keep the schedule on
+        if: always()
         # GitHub turns off a schedule after 60 days without activity in the repository.
         env:
           GH_TOKEN: ${{ github.token }}

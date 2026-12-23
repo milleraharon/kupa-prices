@@ -2,7 +2,9 @@
 import gzip
 import json
 import tempfile
+import time
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import fetch_prices as fp
@@ -92,6 +94,43 @@ class Refresh(unittest.TestCase):
         self.assertEqual(self.run_with(files(hour="190000", products=2000), accept=True)[0], "updated")
         self.assertEqual(self.run_with(files(hour="190000", products=3000, raised=1000))[0], "refused")
         self.assertEqual(self.run_with(files(hour="190000", products=3000, raised=800))[0], "updated")
+
+    def test_accept_lets_an_older_file_in(self):
+        self.assertEqual(self.run_with(files(day="20261222"), accept=True)[0], "updated")
+
+    def test_a_future_date_is_refused_even_on_the_first_run(self):
+        far = files(day=(datetime.now() + timedelta(days=5)).strftime("%Y%m%d"))
+        self.assertKept(far, "refused")
+        (self.prev / "shop-007.json").unlink()
+        (self.out / "shop-007.json").unlink()
+        self.assertEqual(update.refresh(BRANCH, self.prev, self.out, False, lambda b: far)["result"], "refused")
+
+    def test_a_site_that_drips_is_given_up(self):
+        saved, update.DOWNLOAD_SECONDS = update.DOWNLOAD_SECONDS, 0.1
+        try:
+            start = time.monotonic()
+            self.assertKept(lambda branch: time.sleep(3))
+            self.assertLess(time.monotonic() - start, 2)
+        finally:
+            update.DOWNLOAD_SECONDS = saved
+
+    def broken(self, price_rows=0, promo_rows=0):
+        good = files(hour="180000")
+        price, promo = (gzip.decompress(body).decode("utf-8") for _, body in good)
+        price = price.replace("<ItemPrice>5.0<", "<ItemPrice>N/A<", price_rows)
+        promo = promo.replace("<PromotionEndDateTime>2027-01-02T23:59:00.000<", "<PromotionEndDateTime><", promo_rows)
+        return [(good[0][0], gzip.compress(price.encode("utf-8"))), (good[1][0], gzip.compress(promo.encode("utf-8")))]
+
+    def test_one_broken_row_is_skipped_and_many_refuse_the_file(self):
+        got, data, _ = self.run_with(self.broken(price_rows=1, promo_rows=1))
+        self.assertEqual((got, len(data["items"]), len(data["promos"])), ("updated", 1199, 119))  # Both broken rows are of product 1000.
+        self.assertKept(self.broken(price_rows=100))
+        self.assertKept(self.broken(promo_rows=10))
+
+    def test_a_zero_price_is_not_a_product(self):
+        good = files(hour="180000")
+        free = gzip.decompress(good[0][1]).replace(b"<ItemPrice>5.0<", b"<ItemPrice>0.00<", 1)
+        self.assertNotIn("1000", self.run_with([(good[0][0], gzip.compress(free)), good[1]])[1]["items"])
 
     def test_the_first_run_has_no_previous_list(self):
         (self.prev / "shop-007.json").unlink()

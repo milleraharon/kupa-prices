@@ -17,6 +17,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 MIN_ITEMS = 1000
 MIN_PROMOS = 100
+MAX_BAD = 0.01  # Share of broken rows that is skipped. More than that means the file format changed.
 BASE = "https://url.publishedprices.co.il"
 SHUFERSAL = "https://prices.shufersal.co.il"
 USER_AGENT = "Mozilla/5.0 (kupa-pos price fetch)"
@@ -56,11 +57,19 @@ def normalize_code(code: str) -> str:
     return code.strip().lstrip("0")
 
 
+def check_bad(kind: str, bad: int, total: int) -> None:
+    if bad:
+        print(f"  broken {kind}, skipped: {bad} of {total}")
+    if bad > total * MAX_BAD:
+        raise ValueError(f"{bad} of {total} {kind} are broken")
+
+
 def parse_items(xml_bytes: bytes) -> dict[str, list]:
     text = xml_bytes.decode("utf-8-sig")
     root = ET.fromstring(text)
     items: dict[str, list] = {}
     clashes = []
+    bad = total = 0
     for item in root.iter():
         if item.tag.lower() != "item":
             continue
@@ -70,11 +79,20 @@ def parse_items(xml_bytes: bytes) -> dict[str, list]:
         name = fields.get("itemname", "")
         if not code or not price or not name:
             continue
+        total += 1
+        try:
+            agorot = to_agorot(price)
+        except (ValueError, ArithmeticError):
+            bad += 1
+            continue
+        if agorot <= 0:
+            continue
         weighted = 1 if fields.get("bisweighted") == "1" else 0
-        entry = [name, to_agorot(price), weighted]
+        entry = [name, agorot, weighted]
         if code in items and items[code] != entry:
             clashes.append(code)
         items[code] = entry
+    check_bad("products", bad, total)
     # Finding 8: two codes that differ only in leading zeros. Drop both rather than show a price that may be wrong.
     for code in clashes:
         items.pop(code, None)
@@ -113,10 +131,11 @@ def parse_promos(xml_bytes: bytes, items: dict[str, list]) -> list[dict]:
 
     promos: dict[tuple, dict] = {}
     count = {"computed": 0, "info": 0, "coupon": 0}
-    for promo in ET.fromstring(xml_bytes.decode("utf-8-sig")).iter("Promotion"):
+
+    def add(promo) -> None:
         if text(promo, "AdditionalIsCoupon") == "1":
             count["coupon"] += 1
-            continue
+            return
         desc = " ".join(text(promo, "PromotionDescription").split())
         groups = [rows(g) for g in promo.iter("Group")]
         minimum = max([to_agorot(text(g, "MinPurchaseAmount") or "0") for g in promo.iter("Group")], default=0)
@@ -171,6 +190,15 @@ def parse_promos(xml_bytes: bytes, items: dict[str, list]) -> list[dict]:
             if same not in promos:
                 promos[same] = entry
                 count["computed" if key else "info"] += 1
+
+    bad = total = 0
+    for promo in ET.fromstring(xml_bytes.decode("utf-8-sig")).iter("Promotion"):
+        total += 1
+        try:
+            add(promo)
+        except (ValueError, ArithmeticError, IndexError):
+            bad += 1
+    check_bad("promotions", bad, total)
     print(f"  promotions: {count}")
     return list(promos.values())
 
