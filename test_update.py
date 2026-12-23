@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import fetch_prices as fp
+import history
 import update
 
 update.RETRY_SECONDS = 0
@@ -135,6 +136,61 @@ class Refresh(unittest.TestCase):
     def test_the_first_run_has_no_previous_list(self):
         (self.prev / "shop-007.json").unlink()
         self.assertEqual(self.run_with(files())[0], "updated")
+
+
+class History(unittest.TestCase):
+    def data(self, price=500, p=800, items=("1000",), **over):
+        promo = {"d": "", "s": "2026-12-01T00:00", "e": "2027-01-02T23:59", "q": 2, "p": p, "items": list(items), **over}
+        return {"items": {"1000": ["a", price, 0], "2000": ["b", 900, 0], "3000": ["w", 100, 1]}, "promos": [promo]}
+
+    def day(self, text):
+        return datetime.strptime(text, "%Y-%m-%d %H:%M")
+
+    def test_a_row_is_added_only_when_something_changed(self):
+        h = history.update(None, self.data(), self.day("2026-12-23 09:00"))
+        self.assertEqual(h, {"since": 20261223, "items": {"1000": [[20261223, 500, 400]], "2000": [[20261223, 900, 0]]}})
+        self.assertEqual(history.update(h, self.data(), self.day("2026-12-24 09:00")), h)
+        h = history.update(h, self.data(price=600), self.day("2026-12-25 09:00"))
+        self.assertEqual(h["items"]["1000"], [[20261223, 500, 400], [20261225, 600, 400]])
+        h = history.update(h, self.data(price=600), self.day("2027-01-03 09:00"))  # The promotion ended.
+        self.assertEqual(h["items"]["1000"][-1], [20270103, 600, 0])
+
+    def test_the_last_state_of_the_day_is_kept(self):
+        h = history.update(None, self.data(), self.day("2026-12-23 09:00"))
+        h = history.update(h, self.data(price=600), self.day("2026-12-24 09:00"))
+        self.assertEqual(history.update(h, self.data(), self.day("2026-12-24 18:00"))["items"]["1000"], [[20261223, 500, 400]])
+
+    def test_only_simple_promotions_that_save(self):
+        now = "2026-12-23T09:00"
+        self.assertEqual(history.promo_prices(self.data(free=1, p=0), now), {"1000": 250})
+        for data in (self.data(info=1), self.data(min=7500), self.data(p=1000), self.data(s="2026-12-24T00:00")):
+            self.assertEqual(history.promo_prices(data, now), {})
+
+    def test_old_rows_go_but_the_price_at_the_limit_stays(self):
+        h = {"since": 20250101, "items": {"1000": [[20250101, 100, 0], [20250201, 200, 0], [20261001, 500, 400]]}}
+        got = history.update(h, self.data(), self.day("2026-12-23 09:00"))
+        self.assertEqual(got["items"]["1000"], [[20250201, 200, 0], [20261001, 500, 400]])
+
+    def test_a_product_that_left_the_shop_keeps_its_history(self):
+        h = history.update({"since": 1, "items": {"9": [[20261001, 1, 0]]}}, self.data(), self.day("2026-12-23 09:00"))
+        self.assertEqual(h["items"]["9"], [[20261001, 1, 0]])
+
+    def test_a_failed_or_damaged_run_never_loses_the_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prev, out = Path(tmp, "prev"), Path(tmp, "out")
+            (prev / "history").mkdir(parents=True); out.mkdir()
+            (prev / "history/x.json").write_text('{"since":1,"items":{}}', encoding="utf-8")
+            read = lambda: (out / "history/x.json").read_text(encoding="utf-8")
+            self.assertEqual(update.keep_history("x", "failed", prev, out), "")
+            self.assertEqual(read(), '{"since":1,"items":{}}')
+            self.assertIn("history:", update.keep_history("x", "updated", prev, out))  # No price list to read.
+            self.assertEqual(read(), '{"since":1,"items":{}}')
+            (out / "x.json").write_text(json.dumps(self.data()), encoding="utf-8")
+            self.assertEqual(update.keep_history("x", "updated", prev, out), "")
+            self.assertEqual(len(json.loads(read())["items"]), 2)
+            (prev / "history/x.json").write_text("{cut", encoding="utf-8")
+            self.assertIn("history:", update.keep_history("x", "updated", prev, out))
+            self.assertEqual(read(), "{cut")
 
 
 if __name__ == "__main__":

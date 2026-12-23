@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import fetch_prices as fp
+import history
 
 ROOT = Path(__file__).resolve().parent
 MAX_SHRINK = 0.30  # A list that lost more than this share of its products is refused.
@@ -111,6 +112,26 @@ def refresh(branch: dict, previous: Path, out: Path, accept: bool, download=fp.d
     }
 
 
+def keep_history(branch_id: str, result: str, previous: Path, out: Path, now=None) -> str:
+    """Write out/history/<id>.json. Never stops the update of the prices. Returns a message when something is wrong."""
+    source, target = previous / "history" / f"{branch_id}.json", out / "history" / f"{branch_id}.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        old = json.loads(source.read_text(encoding="utf-8")) if source.exists() else None
+        if result in ("updated", "unchanged"):
+            data = json.loads((out / f"{branch_id}.json").read_text(encoding="utf-8"))
+            new = history.update(old, data, now or history.israel_now())
+            target.write_text(json.dumps(new, separators=(",", ":")), encoding="utf-8")
+            return ""
+        message = ""
+    except Exception as err:
+        message = f"history: {type(err).__name__}: {err}"[:300]
+    # Nothing new, or a problem: the previous history goes on as it is.
+    if source.exists():
+        shutil.copyfile(source, target)
+    return message
+
+
 def main() -> None:
     args = argparse.ArgumentParser()
     args.add_argument("--previous", type=Path, required=True)
@@ -126,6 +147,7 @@ def main() -> None:
     last = (read_json(opts.previous / "status.json") or {}).get("branches", {})
     for branch, res in zip(branches, results):
         ok = res["result"] in ("updated", "unchanged")
+        res["history"] = keep_history(branch["id"], res["result"], opts.previous, opts.out) or "ok"
         res["lastOk"] = now if ok else last.get(branch["id"], {}).get("lastOk", "")
         status["branches"][branch["id"]] = res
         print(branch["id"], res)
