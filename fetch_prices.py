@@ -1,11 +1,7 @@
-"""Download the latest full price and promotion files of each configured branch and write a compact JSON for the site.
+"""Download and parse the full price and promotion files of one supermarket branch. Used by update.py.
 
 The chains publish these files by law. Rami Levy and Osher Ad use a shared portal, where each chain has a public
 username and no password. Shufersal (Yesh Hesed, Yesh Bashchuna) has its own open site, without a username.
-
-Usage:
-  python fetch_prices.py              # all branches in stores.json
-  python fetch_prices.py osherad-034  # one branch
 """
 from __future__ import annotations
 
@@ -14,17 +10,13 @@ import html
 import http.cookiejar
 import json
 import re
-import sys
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-STORES_FILE = ROOT / "stores.json"
-OUT_DIR = ROOT / "out"
+MIN_ITEMS = 1000
+MIN_PROMOS = 100
 BASE = "https://url.publishedprices.co.il"
 SHUFERSAL = "https://prices.shufersal.co.il"
 USER_AGENT = "Mozilla/5.0 (kupa-pos price fetch)"
@@ -46,12 +38,12 @@ def open_session(user: str):
 
 def latest_file(opener, token: str, store: str, kind: str) -> str:
     form = {"sSearch": "", "iDisplayLength": "100000", "csrftoken": token, "cd": "/"}
-    raw = opener.open(BASE + "/file/json/dir", data=urllib.parse.urlencode(form).encode(), timeout=120).read()
+    raw = opener.open(BASE + "/file/json/dir", data=urllib.parse.urlencode(form).encode(), timeout=60).read()
     names = [row["name"] for row in json.loads(raw).get("aaData", [])]
     # File name: PriceFull or PromoFull<chain>-<subchain>-<store>-<yyyymmdd>-<hhmmss>.gz
     wanted = sorted(n for n in names if n.startswith(kind) and n.split("-")[2:3] == [store])
     if not wanted:
-        raise SystemExit(f"no {kind} file for store {store}")
+        raise ValueError(f"no {kind} file for store {store}")
     return wanted[-1]
 
 
@@ -104,7 +96,7 @@ FIXED_PRICE_TYPES = {"1", "3", "10"}  # The price in the file is for all MinQty 
 
 
 def parse_promos(xml_bytes: bytes, items: dict[str, list]) -> list[dict]:
-    """The rules are in README.md. Only products that the register can sell are kept."""
+    """Only products that the register can sell are kept."""
     def text(node, tag: str) -> str:
         return (node.findtext(tag) or "").strip()
 
@@ -188,7 +180,7 @@ def download_portal(branch: dict) -> list[tuple[str, bytes]]:
     out = []
     for kind in ("PriceFull", "PromoFull"):
         file_name = latest_file(opener, token, branch["store"], kind)
-        with opener.open(BASE + "/file/d/" + urllib.parse.quote(file_name), timeout=300) as resp:
+        with opener.open(BASE + "/file/d/" + urllib.parse.quote(file_name), timeout=60) as resp:
             out.append((file_name, resp.read()))
     return out
 
@@ -210,7 +202,7 @@ def download_shufersal(branch: dict) -> list[tuple[str, bytes]]:
             if match and match.group(1).split("-")[1:3] == [branch["subchain"], branch["store"]]:
                 links[match.group(1)] = html.unescape(href)
         if not links:
-            raise SystemExit(f"no {kind} file for store {branch['store']}")
+            raise ValueError(f"no {kind} file for store {branch['store']}")
         file_name = max(links)
         out.append((file_name, get(links[file_name])))
     return out
@@ -221,43 +213,43 @@ def published_at(file_name: str) -> str:
     return "{2}.{1}.{0} {3}:{4}".format(*stamp.groups()) if stamp else ""
 
 
-def fetch(branch: dict) -> Path:
-    download = download_shufersal if branch.get("source") == "shufersal" else download_portal
-    (file_name, data), (promo_name, promo_data) = download(branch)
-    items = parse_items(gzip.decompress(data))
-    if len(items) < 1000:
-        raise SystemExit(f"{branch['id']}: only {len(items)} items, the old price list is kept")
-    promos = parse_promos(gzip.decompress(promo_data), items)
-    if len(promos) < 100:
-        raise SystemExit(f"{branch['id']}: only {len(promos)} promotions, the old price list is kept")
-    out = {
+def file_stamp(file_name: str) -> str:
+    """yyyymmddhhmmss from the file name, so two files can be compared by age."""
+    match = re.search(r"-(\d{8})-(\d{6})\.", file_name)
+    if not match:
+        raise ValueError(f"no time in the file name {file_name}")
+    return match.group(1) + match.group(2)
+
+
+def check_store(xml_bytes: bytes, store: str, file_name: str) -> None:
+    match = re.search(r"<StoreID>\s*(\d+)\s*</StoreID>", xml_bytes[:4000].decode("utf-8-sig", "replace"), re.IGNORECASE)
+    if not match or int(match.group(1)) != int(store):
+        raise ValueError(f"{file_name} is not of store {store}")
+
+
+def build(branch: dict, files: list[tuple[str, bytes]]) -> dict:
+    """The price list of one branch, from its two downloaded files. Raises when a file is broken or too small."""
+    (price_name, price_gz), (promo_name, promo_gz) = files
+    price_xml, promo_xml = gzip.decompress(price_gz), gzip.decompress(promo_gz)
+    check_store(price_xml, branch["store"], price_name)
+    check_store(promo_xml, branch["store"], promo_name)
+    items = parse_items(price_xml)
+    if len(items) < MIN_ITEMS:
+        raise ValueError(f"only {len(items)} items")
+    promos = parse_promos(promo_xml, items)
+    if len(promos) < MIN_PROMOS:
+        raise ValueError(f"only {len(promos)} promotions")
+    return {
         "id": branch["id"],
         "label": branch["label"],
-        "sourceFile": file_name,
-        "published": published_at(file_name),
+        "sourceFile": price_name,
+        "published": published_at(price_name),
         "promosFile": promo_name,
         "promosPublished": published_at(promo_name),
-        "fetchedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "items": items,
         "promos": promos,
     }
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    target = OUT_DIR / f"{branch['id']}.json"
-    target.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    print(f"{branch['id']}: {len(items)} items from {file_name} -> {target.relative_to(ROOT)}")
-    return target
 
 
-def main(argv: list[str]) -> None:
-    branches = json.loads(STORES_FILE.read_text(encoding="utf-8"))
-    chosen = [b for b in branches if not argv or b["id"] in argv]
-    if not chosen:
-        raise SystemExit("unknown branch id")
-    for branch in chosen:
-        fetch(branch)
-    public = [{"id": b["id"], "label": b["label"]} for b in branches]
-    (OUT_DIR / "stores.json").write_text(json.dumps(public, ensure_ascii=False, indent=1), encoding="utf-8")
-
-
-if __name__ == "__main__":
-    main(sys.argv[1:])
+def download(branch: dict) -> list[tuple[str, bytes]]:
+    return (download_shufersal if branch.get("source") == "shufersal" else download_portal)(branch)

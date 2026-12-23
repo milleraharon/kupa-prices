@@ -1,0 +1,50 @@
+name: update-prices
+
+# Three times a day, after the chains publish. 08:35, 14:35 and 18:35 in Israel in winter, one hour later in summer.
+on:
+  schedule:
+    - cron: "35 6,12,16 * * *"
+  workflow_dispatch:
+    inputs:
+      accept:
+        description: "Branch id whose big change was checked by a person"
+        default: ""
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: update-prices
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    continue-on-error: true # A failure must not send mail. The state is in status.json on the data branch.
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the current data
+        run: |
+          mkdir -p previous
+          if git fetch --depth 1 origin data; then git archive FETCH_HEAD | tar -x -C previous; fi
+      - name: Refresh
+        env:
+          ACCEPT: ${{ inputs.accept }}
+        run: python3 update.py --previous previous --out out --accept "$ACCEPT"
+      - name: Publish as the only commit of the data branch
+        run: |
+          cp stores.json out/branches.json
+          cd out
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -q -m "Prices $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
+      - name: Keep the schedule on
+        # GitHub turns off a schedule after 60 days without activity in the repository.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/update.yml/enable"
