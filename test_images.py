@@ -55,6 +55,7 @@ class Refresh(unittest.TestCase):
         self.assertEqual((len(got), result[:6]), (50, "failed"))
         got, result = images.refresh("f", self.wanted, old, lambda h, w: {"1": "front_en.2"})
         self.assertEqual((len(got), result[:7]), (50, "refused"))
+        self.assertEqual(images.refresh("b", self.wanted, old, lambda h, w: {})[0], {"60": "bfront_en.1"})  # A small project too.
         got, result = images.refresh("f", self.wanted, old, lambda h, w: {str(i): "front_en.2" for i in range(40)})
         self.assertEqual((len(got), got["1"], result), (40, "ffront_en.2", "ok"))
 

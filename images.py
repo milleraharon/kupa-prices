@@ -18,7 +18,6 @@ PROJECTS = {"f": "openfoodfacts", "b": "openbeautyfacts", "p": "openproductsfact
 USER_AGENT = "kupa-prices/1.0 (weekly picture list)"
 FILE_RE = re.compile(r"(front_[a-z]{2}\.\d{1,6})\.(?:200|400)\.jpg")
 MAX_SHRINK = 0.30  # A project that lost more than this share of its pictures keeps the previous list.
-MIN_TO_COMPARE = 20
 
 
 def real_barcode(code: str) -> bool:
@@ -73,7 +72,7 @@ def refresh(letter: str, wanted: set[str], old: dict[str, str], fetch=download) 
         return before, f"failed: {type(err).__name__}: {err}"[:300]
     # Products come and go in the price lists. Only what is still sold is compared.
     still = sum(c in wanted for c in before)
-    if still >= MIN_TO_COMPARE and len(new) < still * (1 - MAX_SHRINK):
+    if len(new) < still * (1 - MAX_SHRINK):
         return before, f"refused: {still} pictures became {len(new)}"
     return new, "ok"
 
