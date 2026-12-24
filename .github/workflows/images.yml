@@ -1,0 +1,56 @@
+name: update-images
+
+# Once a week: which products have a free picture. Sunday 05:20 in Israel in winter, 06:20 in summer.
+on:
+  schedule:
+    - cron: "20 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: update-images
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true # A failure must not send mail. The state is in status.json on the images branch.
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the price lists and the current pictures
+        run: |
+          mkdir -p prices previous
+          git fetch --depth 1 origin data
+          git archive -o prices.tar FETCH_HEAD
+          tar -xf prices.tar -C prices
+          # Exit code 2: the branch does not exist yet. Any other failure stops here, and the published list stays.
+          code=0
+          git ls-remote --exit-code origin refs/heads/images || code=$?
+          if [ "$code" = 0 ]; then
+            git fetch --depth 1 origin images
+            git archive -o previous.tar FETCH_HEAD
+            tar -xf previous.tar -C previous
+          elif [ "$code" != 2 ]; then
+            exit 1
+          fi
+      - name: Find pictures
+        run: python3 images.py --prices prices --previous previous --out out
+      - name: Publish as the only commit of the images branch
+        run: |
+          cd out
+          git init -q -b images
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -q -m "Pictures $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" images
+      - name: Keep the schedule on
+        if: always()
+        # GitHub turns off a schedule after 60 days without activity in the repository.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/images.yml/enable"
