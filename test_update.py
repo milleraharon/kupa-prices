@@ -149,6 +149,52 @@ class Size(unittest.TestCase):
             self.assertEqual(fp.package_size(quantity, measure), want, (quantity, measure))
 
 
+
+def weight_promo(desc="עגבניה ב6.9 מוגבל ל3", price="6.90", mida="6.900", qty="0.010", top="3", limit="3", minimum="0.00", kind="3", extra="", code="7290000000017"):
+    return (f"<Promotion><PromotionDescription>{desc}</PromotionDescription><PromotionStartDateTime>2026-12-01T00:00:00.000</PromotionStartDateTime>"
+            f"<PromotionEndDateTime>2027-01-02T23:59:00.000</PromotionEndDateTime><RedemptionLimit>{limit}</RedemptionLimit><ClubID>0</ClubID>"
+            f"<AdditionalIsCoupon>0</AdditionalIsCoupon>{extra}<Groups><Group><MinPurchaseAmount>{minimum}</MinPurchaseAmount><PromotionItems>"
+            f"<PromotionItem><ItemCode>{code}</ItemCode><RewardType>{kind}</RewardType><MinQty>{qty}</MinQty><MaxQty>{top}</MaxQty>"
+            f"<DiscountedPrice>{price}</DiscountedPrice><DiscountedPricePerMida>{mida}</DiscountedPricePerMida></PromotionItem>"
+            f"</PromotionItems></Group></Groups></Promotion>")
+
+
+class WeightPromotions(unittest.TestCase):
+    ITEMS = {"7290000000017": ["עגבניה", 990, 1], "7290000000024": ["במבה", 690, 0]}
+
+    def terms(self, weighted=True, **kw):
+        found = fp.parse_promos(f"<Root>{weight_promo(**kw)}</Root>".encode("utf-8"), self.ITEMS, weighted)
+        self.assertLessEqual(len(found), 1)
+        return {k: v for k, v in found[0].items() if k not in ("d", "s", "e", "items")} if found else None
+
+    def test_a_price_for_a_kilogram_with_a_limit(self):
+        self.assertEqual(self.terms(), {"kg": 690, "lim": 3000})
+        self.assertEqual(self.terms(desc="עוף ב6.90 מעל 75 מו3", minimum="75.00"), {"kg": 690, "lim": 3000, "min": 7500})
+        self.assertEqual(self.terms(desc="עוף ב6.90 מעל75 מ", minimum="75.00"), {"kg": 690, "lim": 3000, "min": 7500})
+        self.assertEqual(self.terms(desc="עגבניה 6.90", top="", limit=""), {"kg": 690})
+
+    def test_a_chain_that_writes_the_limit_in_other_units(self):
+        self.assertEqual(self.terms(desc="עגבניה 6.9 מוגבל 3 ק ג", top="30", limit="30"), {"kg": 690, "lim": 3000})
+        self.assertEqual(self.terms(desc="עגבניה 6.90 מוג 4", top="", limit="4000"), {"kg": 690, "lim": 4000})
+
+    def test_a_price_from_a_minimum_weight(self):
+        self.assertEqual(self.terms(desc="חזה עוף 2 ב 15", qty="1.850", price="13.88", mida="7.500", top="", limit=""), {"kg": 750, "from": 1850})
+
+    def test_what_is_not_clear_is_shown_and_not_computed(self):
+        for kw in ({"desc": "עגבניה 6.9 מוגבל 5"}, {"desc": "עגבניה 6.9", "top": "30", "limit": "30"}, {"mida": "9.000"}, {"mida": ""}, {"price": ""},
+                   {"kind": "0"}, {"extra": "<AdditionalRestrictions>1</AdditionalRestrictions>"}, {"desc": "עגבניה 6.9 מועדון"},
+                   {"desc": "עגבניה קניה מעל100"}, {"qty": "0"}):
+            self.assertEqual(self.terms(**kw), {"info": 1}, kw)
+
+    def test_a_promotion_that_does_not_save_is_left_out(self):
+        self.assertIsNone(self.terms(price="9.90", mida="9.900"))
+
+    def test_the_two_kinds_never_mix(self):
+        self.assertIsNone(self.terms(weighted=False))
+        self.assertIsNone(self.terms(code="7290000000024"))
+        self.assertEqual(fp.build(BRANCH, files())["weightPromos"], [])
+
+
 class History(unittest.TestCase):
     def data(self, price=500, p=800, items=("1000",), **over):
         promo = {"d": "", "s": "2026-12-01T00:00", "e": "2027-01-02T23:59", "q": 2, "p": p, "items": list(items), **over}

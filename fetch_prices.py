@@ -145,8 +145,39 @@ CONDITION_RE = re.compile(r"קופון|אשראי|מועדון|מות\s*\d|מע�
 FIXED_PRICE_TYPES = {"1", "3", "10"}  # The price in the file is for all MinQty units.
 
 
-def parse_promos(xml_bytes: bytes, items: dict[str, list]) -> list[dict]:
-    """Only products that the register can sell are kept."""
+# The limit in kilograms, at the end of the description: "מוגבל ל3", "מוג 4", "מו3", "מ9", "מוגבל 3 ק ג".
+KG_LIMIT_RE = re.compile(r"מ(?:ו(?:ג(?:בל)?)?)?\s*ל?\s*(\d{1,2})(?:\s*ק\W?ג)?\s*$")
+MAX_KG_LIMIT = 10  # A larger number in the file is not in kilograms.
+
+
+def weight_terms(row: dict, desc: str, limit: int) -> tuple | None:
+    """(agorot per kilogram, from how many grams, up to how many grams) of a promotion on a weighted product.
+    None when the file is not clear. The price in the file is for the minimum weight, or for a kilogram when there is none."""
+    per_kg, price, qty = row["mida"], row["price"], row["qty"]
+    if not per_kg or not price or qty <= 0 or row["type"] not in FIXED_PRICE_TYPES:
+        return None
+    open_weight = qty <= Decimal("0.1")
+    if abs(per_kg - (price if open_weight else price / qty)) > 2:
+        return None
+    written = KG_LIMIT_RE.search(desc)
+    in_file = [int(n) for n in (row["max"], limit) if n]
+    if written:
+        kg = int(written.group(1))
+        # One chain writes 3 kilograms as 30, and 4 as 4000.
+        if not kg or any(n not in (kg, kg * 10, kg * 1000) for n in in_file):
+            return None
+    else:
+        kg = min(in_file, default=0)
+        if kg > MAX_KG_LIMIT:
+            return None
+    start = 0 if open_weight else int(qty * 1000)
+    if kg and kg * 1000 < start:
+        return None
+    return per_kg, start, kg * 1000
+
+
+def parse_promos(xml_bytes: bytes, items: dict[str, list], weighted: bool = False) -> list[dict]:
+    """The promotions of products that are sold by the unit, or with weighted=True, of those that are sold by weight."""
     def text(node, tag: str) -> str:
         return (node.findtext(tag) or "").strip()
 
@@ -154,10 +185,11 @@ def parse_promos(xml_bytes: bytes, items: dict[str, list]) -> list[dict]:
         out = []
         for item in group.iter("PromotionItem"):
             price = text(item, "DiscountedPrice")
+            mida = text(item, "DiscountedPricePerMida")
             out.append({
                 "code": normalize_code(text(item, "ItemCode")), "type": text(item, "RewardType"),
                 "qty": Decimal(text(item, "MinQty") or "0"), "price": to_agorot(price) if price else None,
-                "max": Decimal(text(item, "MaxQty") or "0"),
+                "max": Decimal(text(item, "MaxQty") or "0"), "mida": to_agorot(mida) if mida else None,
             })
         return out
 
@@ -197,7 +229,10 @@ def parse_promos(xml_bytes: bytes, items: dict[str, list]) -> list[dict]:
         # One promotion may hold several prices. Each price is its own entry.
         split: dict[tuple, list[str]] = {}
         for r in parts:
-            if r["code"] not in items or items[r["code"]][2]:
+            if r["code"] not in items or bool(items[r["code"]][2]) != weighted:
+                continue
+            if weighted:
+                split.setdefault((None if special or free else weight_terms(r, desc, limit)) or (), []).append(r["code"])
                 continue
             computable = not special and r["price"] is not None and r["qty"] >= 1 and r["qty"] % 1 == 0 and (
                 r["type"] in FIXED_PRICE_TYPES or (r["type"] == "2" and r["qty"] == 1)) and (r["price"] > 0 or free)
@@ -210,7 +245,13 @@ def parse_promos(xml_bytes: bytes, items: dict[str, list]) -> list[dict]:
         for key, codes in split.items():
             codes = sorted(set(codes))
             entry = dict(base, items=codes)
-            if key:
+            if key and weighted:
+                per_kg, start, most = key
+                if per_kg >= max(items[c][1] for c in codes):
+                    continue
+                entry["kg"] = per_kg
+                entry.update({k: v for k, v in (("from", start), ("lim", most), ("min", minimum)) if v})
+            elif key:
                 qty, price, uses = key
                 if not free and price >= qty * max(items[c][1] for c in codes):
                     continue  # Not cheaper than the regular price.
@@ -231,7 +272,7 @@ def parse_promos(xml_bytes: bytes, items: dict[str, list]) -> list[dict]:
         except (ValueError, ArithmeticError, IndexError):
             bad += 1
     check_bad("promotions", bad, total)
-    print(f"  promotions: {count}")
+    print(f"  promotions{' by weight' if weighted else ''}: {count}")
     return list(promos.values())
 
 
@@ -308,6 +349,7 @@ def build(branch: dict, files: list[tuple[str, bytes]]) -> dict:
         "promosPublished": published_at(promo_name),
         "items": items,
         "promos": promos,
+        "weightPromos": parse_promos(promo_xml, items, weighted=True),
     }
 
 
