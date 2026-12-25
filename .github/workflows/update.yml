@@ -1,9 +1,10 @@
 name: update-prices
 
-# Three times a day, after the chains publish. 08:35, 14:35 and 18:35 in Israel in winter, one hour later in summer.
+# Every hour. GitHub often starts scheduled runs hours late or skips them, so there are many attempts.
+# A run that finds nothing new changes only runAt in status.json.
 on:
   schedule:
-    - cron: "35 6,12,16 * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       accept:
