@@ -1,0 +1,24 @@
+{
+ "runAt": "2026-12-27T10:30:34+00:00",
+ "products": 20372,
+ "barcodes": 20186,
+ "pictures": 2882,
+ "projects": {
+  "openfoodfacts": {
+   "result": "ok",
+   "pictures": 2757
+  },
+  "openbeautyfacts": {
+   "result": "ok",
+   "pictures": 143
+  },
+  "openproductsfacts": {
+   "result": "ok",
+   "pictures": 122
+  },
+  "openpetfoodfacts": {
+   "result": "ok",
+   "pictures": 1
+  }
+ }
+}
