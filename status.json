@@ -1,0 +1,45 @@
+{
+ "runAt": "2027-01-02T18:23:11+00:00",
+ "branches": {
+  "ramilevi-022": {
+   "result": "updated",
+   "message": "",
+   "published": "02.01.2027 18:00",
+   "promosPublished": "02.01.2027 18:01",
+   "items": 13328,
+   "promos": 1580,
+   "history": "ok",
+   "lastOk": "2027-01-02T18:23:11+00:00"
+  },
+  "osherad-003": {
+   "result": "updated",
+   "message": "",
+   "published": "02.01.2027 14:05",
+   "promosPublished": "02.01.2027 14:05",
+   "items": 6348,
+   "promos": 660,
+   "history": "ok",
+   "lastOk": "2027-01-02T18:23:11+00:00"
+  },
+  "yeshhesed-608": {
+   "result": "failed",
+   "message": "ValueError: only 10 promotions",
+   "published": "01.01.2027 03:00",
+   "promosPublished": "01.01.2027 03:00",
+   "items": 7197,
+   "promos": 801,
+   "history": "ok",
+   "lastOk": "2027-01-01T22:45:55+00:00"
+  },
+  "yeshbashchuna-078": {
+   "result": "failed",
+   "message": "ValueError: only 4 promotions",
+   "published": "01.01.2027 03:00",
+   "promosPublished": "01.01.2027 03:00",
+   "items": 6066,
+   "promos": 616,
+   "history": "ok",
+   "lastOk": "2027-01-01T22:45:55+00:00"
+  }
+ }
+}
